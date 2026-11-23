@@ -1,0 +1,166 @@
+// Prisma schema for Digital Family
+// Designed for both SQLite (out-of-the-box local dev) and MySQL (production/relational)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  fullName      String
+  phone         String    @unique
+  phoneVerified Boolean   @default(false)
+  email         String    @unique
+  passwordHash  String
+  role          String    @default("USER")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  profile             UserProfile?
+  ownedTrees          FamilyTree[]         @relation("TreeOwner")
+  createdMembers      FamilyMember[]       @relation("MemberCreator")
+  linkedFamilyMembers FamilyMember[]       @relation("LinkedUser")
+  createdRelationships Relationship[]      @relation("RelationshipCreator")
+  sentRequests        ConnectionRequest[]  @relation("SentRequests")
+  receivedRequests    ConnectionRequest[]  @relation("ReceivedRequests")
+  treePermissions     TreePermission[]
+  notifications       Notification[]
+}
+
+model UserProfile {
+  id           String    @id @default(cuid())
+  userId       String    @unique
+  profilePhoto String?
+  dateOfBirth  String?
+  bio          String?
+  privacyLevel String    @default("PRIVATE") // PRIVATE, FAMILY_ONLY, PUBLIC
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model FamilyTree {
+  id          String   @id @default(cuid())
+  ownerUserId String
+  name        String
+  description String?
+  visibility  String   @default("PRIVATE") // PRIVATE, FAMILY_ONLY, PUBLIC
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner              User                @relation("TreeOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  members            FamilyMember[]
+  relationships      Relationship[]
+  connectionRequests ConnectionRequest[]
+  permissions        TreePermission[]
+}
+
+model FamilyMember {
+  id                 String   @id @default(cuid())
+  familyTreeId       String
+  linkedUserId       String?
+  fullName           String
+  profilePhoto       String?
+  dateOfBirth        String?
+  gender             String?  // MALE, FEMALE, OTHER
+  livingStatus       String   @default("LIVING") // LIVING, DECEASED
+  biography          String?
+  createdByUserId    String
+  verificationStatus String   @default("UNVERIFIED") // UNVERIFIED, PENDING, VERIFIED
+  generation         Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  familyTree    FamilyTree     @relation(fields: [familyTreeId], references: [id], onDelete: Cascade)
+  linkedUser    User?          @relation("LinkedUser", fields: [linkedUserId], references: [id], onDelete: SetNull)
+  createdByUser User           @relation("MemberCreator", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  // Relationships where this member is the source or target
+  sourceRelationships Relationship[] @relation("SourceMember")
+  targetRelationships Relationship[] @relation("TargetMember")
+
+  // Connection requests referencing this member node
+  sourceRequests ConnectionRequest[] @relation("SourceMemberRequest")
+  targetRequests ConnectionRequest[] @relation("TargetMemberRequest")
+}
+
+model Relationship {
+  id                 String   @id @default(cuid())
+  familyTreeId       String
+  sourceMemberId     String
+  targetMemberId     String
+  relationshipType   String   // PARENT_OF, CHILD_OF, SPOUSE_OF, SIBLING_OF
+  createdByUserId    String
+  verificationStatus String   @default("UNVERIFIED") // UNVERIFIED, VERIFIED
+  createdAt          DateTime @default(now())
+
+  familyTree    FamilyTree   @relation(fields: [familyTreeId], references: [id], onDelete: Cascade)
+  sourceMember  FamilyMember @relation("SourceMember", fields: [sourceMemberId], references: [id], onDelete: Cascade)
+  targetMember  FamilyMember @relation("TargetMember", fields: [targetMemberId], references: [id], onDelete: Cascade)
+  createdByUser User         @relation("RelationshipCreator", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceMemberId, targetMemberId, relationshipType])
+}
+
+model ConnectionRequest {
+  id                   String   @id @default(cuid())
+  requesterUserId      String
+  targetUserId         String
+  familyTreeId         String
+  sourceMemberId       String?
+  targetMemberId       String?
+  proposedRelationship String   // Father, Mother, Brother, Sister, Spouse, Child, Cousin, Grandfather, etc.
+  message              String?
+  status               String   @default("PENDING") // PENDING, ACCEPTED, REJECTED, CANCELLED
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  requesterUser User          @relation("SentRequests", fields: [requesterUserId], references: [id], onDelete: Cascade)
+  targetUser    User          @relation("ReceivedRequests", fields: [targetUserId], references: [id], onDelete: Cascade)
+  familyTree    FamilyTree    @relation(fields: [familyTreeId], references: [id], onDelete: Cascade)
+  sourceMember  FamilyMember? @relation("SourceMemberRequest", fields: [sourceMemberId], references: [id], onDelete: SetNull)
+  targetMember  FamilyMember? @relation("TargetMemberRequest", fields: [targetMemberId], references: [id], onDelete: SetNull)
+}
+
+model TreePermission {
+  id           String   @id @default(cuid())
+  familyTreeId String
+  userId       String
+  role         String   @default("COLLABORATOR") // OWNER, COLLABORATOR, VIEWER
+  createdAt    DateTime @default(now())
+
+  familyTree FamilyTree @relation(fields: [familyTreeId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([familyTreeId, userId])
+}
+
+model Notification {
+  id              String   @id @default(cuid())
+  userId          String
+  type            String   // CONNECTION_REQUEST, REQUEST_ACCEPTED, REQUEST_REJECTED, TREE_UPDATE, SYSTEM
+  title           String
+  message         String
+  relatedEntityId String?
+  read            Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model OtpVerification {
+  id         String   @id @default(cuid())
+  phone      String   @unique
+  code       String
+  attempts   Int      @default(0)
+  expiresAt  DateTime
+  lastSentAt DateTime @default(now())
+  verified   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+}
